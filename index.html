@@ -125,14 +125,14 @@ input[type=range]{width:100%;height:44px;accent-color:var(--teal)}
 <section id="maker" class="sheet" hidden aria-label="친구 만들기">
   <header><h2 id="mkh">친구 만들기</h2><button data-close>닫기</button></header>
   <div id="mk">
-    <div class="tabs" id="md"><button data-m="tpl">도안 색칠하기</button><button data-m="pen">내가 그리기</button><button data-m="photo">종이 그림 넣기</button></div>
+    <div class="tabs" id="md"><button data-m="tpl">도안 색칠하기</button><button data-m="pen">내가 그리기</button><button data-m="photo">그림 사진 넣기</button></div>
     <canvas id="pad" aria-label="그림판"></canvas>
     <div class="side">
       <p class="msg" id="mmsg" aria-live="polite"></p>
       <div id="tp"></div>
       <div id="draw" style="display:grid;gap:16px"><div id="pal"></div>
         <div class="chips" id="tl"><button data-t="fill">채우기</button><button data-t="pen">붓</button><button data-t="erase">지우개</button><button id="un">되돌리기</button><button id="cl">새로 하기</button></div></div>
-      <div id="ph" style="display:grid;gap:12px"><label class="file">사진 고르기<input type="file" id="pf" accept="image/*"></label><label for="st">오리는 정도 (흐린 선이 사라지면 오른쪽으로)</label><input type="range" id="st" min="0" max="1" step=".05" value=".5"></div>
+      <div id="ph" style="display:grid;gap:12px"><label class="file">사진 고르기<input type="file" id="pf" accept="image/*"></label><label for="st">오리는 정도 (흐린 선이 사라지면 오른쪽으로)</label><input type="range" id="st" min="0" max="1" step=".05" value=".5"><button id="ls" hidden>손으로 둘러 오리기</button></div>
       <div id="mkid" style="display:grid;gap:18px"><div><h3>누가 만들었나요?</h3><div class="own"><select id="ow" aria-label="만든 유아"></select><input type="text" id="onm" maxlength="12" placeholder="별명이나 번호" aria-label="새 친구의 별명이나 번호" autocomplete="off"></div></div>
       <div><h3>캐릭터 이름은 무엇인가요?</h3><input type="text" id="cnm" maxlength="10" placeholder="예: 반짝이" aria-label="캐릭터 이름" autocomplete="off"></div>
       <div><h3>어떤 보석을 찾는 친구일까요?</h3><div class="chips" id="gk"></div></div></div>
@@ -633,27 +633,68 @@ const Maker = (() => {
   }
 
   // ---------- 오리기 ----------
-  const N = 192;
+  const N = 192, M = 384, mkc = (w,h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  // 1) 책상 위 종이처럼 네모난 밝은 종이가 보이면 찾아서 반듯하게 폅니다
+  // 그늘이 짙으면 종이 한쪽이 어두우므로 기준을 낮춰 가며 찾아보고 가장 넓은 종이를 고릅니다
+  function flatten(raw){ const l = [.62,.5,.4,.3].map(t => paperOf(raw,t)).filter(Boolean).sort((a,b) => b.area-a.area); return l.length?warp(raw,l[0].P):raw; }
+  function paperOf(raw,dim){
+    const k = 200/Math.max(raw.width,raw.height), w = Math.round(raw.width*k), h = Math.round(raw.height*k), x = mkc(w,h).getContext('2d',{willReadFrequently:true}); x.drawImage(raw,0,0,w,h); const d = x.getImageData(0,0,w,h).data, L = new Float32Array(w*h);
+    for (let i=0;i<w*h;i++) L[i] = lum(d,i*4); const top = [...L].sort((p,q) => q-p)[w*h*.03|0], ok = new Uint8Array(w*h); for (let i=0;i<w*h;i++){ const j = i*4, c = Math.max(d[j],d[j+1],d[j+2])-Math.min(d[j],d[j+1],d[j+2]); ok[i] = L[i]>top*dim&&L[i]>48&&c<Math.max(24,L[i]*.3)?1:0; }
+    let rim = 0, n = 0; for (let y=0;y<h;y++) for (let q=0;q<w;q++) if (!y||!q||y===h-1||q===w-1){ n++; rim += ok[y*w+q]; } if (rim/n>.62) return null;
+    const id = new Int32Array(w*h); let best = null, t = 0; for (let s0=0;s0<w*h;s0++) if (ok[s0]&&!id[s0]){ const q = [s0], g = []; id[s0] = ++t; while (q.length){ const p = q.pop(); g.push(p); const u = p%w; for (const v of [u?p-1:-1,u<w-1?p+1:-1,p-w,p+w]) if (v>=0&&v<w*h&&ok[v]&&!id[v]){ id[v] = t; q.push(v); } } if (!best||g.length>best.length) best = g; } if (!best||best.length<w*h*.12) return null;
+    const ext = f => best.reduce((p,q) => f(q%w,q/w|0)>f(p%w,p/w|0)?q:p), C = [ext((u,v) => -u-v),ext((u,v) => u-v),ext((u,v) => u+v),ext((u,v) => v-u)].map(p => [p%w,p/w|0]);
+    const area = Math.abs(C.reduce((r,p,i) => { const q = C[(i+1)%4]; return r+p[0]*q[1]-q[0]*p[1]; },0))/2; const inside = (u,v) => { let sg = 0; for (let i=0;i<4;i++){ const p = C[i], q = C[(i+1)%4], z = (q[0]-p[0])*(v-p[1])-(q[1]-p[1])*(u-p[0]); if (Math.abs(z)<1e-6) continue; if (!sg) sg = Math.sign(z); else if (Math.sign(z)!==sg) return false; } return true; };
+    let edge = 0, en = 0; for (let i=0;i<4;i++) for (let r=.08;r<.93;r+=.04){ const p = C[i], q = C[(i+1)%4], cx0 = (C[0][0]+C[2][0])/2, cy0 = (C[0][1]+C[2][1])/2, u = p[0]+(q[0]-p[0])*r, v = p[1]+(q[1]-p[1])*r; en++; edge += id[Math.round(v+(cy0-v)*.06)*w+Math.round(u+(cx0-u)*.06)]===id[best[0]]?1:0; } const out = best.filter(p => !inside(p%w,p/w|0)).length/best.length;
+    if (area<w*h*.2||edge/en<.8||out>.12) return null;
+    return { area, P:C.map(p => [p[0]/k,p[1]/k]) };
+  }
+  function warp(raw,P){
+    const D = (p,q) => Math.hypot(p[0]-q[0],p[1]-q[1]), W = Math.max(D(P[0],P[1]),D(P[3],P[2])), H = Math.max(D(P[0],P[3]),D(P[1],P[2])), z = Math.min(1,768/Math.max(W,H)), ow = Math.round(W*z), oh = Math.round(H*z);
+    // 네 모서리를 네모로 펴는 계산
+    const [p0,p1,p2,p3] = P, dx1 = p1[0]-p2[0], dx2 = p3[0]-p2[0], sx = p0[0]-p1[0]+p2[0]-p3[0], dy1 = p1[1]-p2[1], dy2 = p3[1]-p2[1], sy = p0[1]-p1[1]+p2[1]-p3[1], dt = dx1*dy2-dx2*dy1, g = (sx*dy2-dx2*sy)/dt, e = (dx1*sy-sx*dy1)/dt, A = p1[0]-p0[0]+g*p1[0], B = p3[0]-p0[0]+e*p3[0], F = p1[1]-p0[1]+g*p1[1], G = p3[1]-p0[1]+e*p3[1];
+    const sc = raw.getContext('2d').getImageData(0,0,raw.width,raw.height).data, o = mkc(ow,oh), ox = o.getContext('2d'), im = ox.createImageData(ow,oh), rw = raw.width, rh = raw.height;
+    for (let y=0;y<oh;y++) for (let q=0;q<ow;q++){ const u = .025+.95*(q+.5)/ow, v = .025+.95*(y+.5)/oh, n2 = g*u+e*v+1, X = Math.min(rw-1.001,Math.max(0,(A*u+B*v+p0[0])/n2)), Y = Math.min(rh-1.001,Math.max(0,(F*u+G*v+p0[1])/n2)), a0 = X|0, b0 = Y|0, fx = X-a0, fy = Y-b0, i = (y*ow+q)*4, j = (b0*rw+a0)*4; for (let c=0;c<3;c++) im.data[i+c] = (sc[j+c]*(1-fx)+sc[j+4+c]*fx)*(1-fy)+(sc[j+rw*4+c]*(1-fx)+sc[j+rw*4+4+c]*fx)*fy; im.data[i+3] = 255; }
+    ox.putImageData(im,0,0); return o;
+  }
+  // 2) 가장자리에서 배경 색을 읽습니다. 빛이 고르지 않아도 되도록 부드러운 곡면으로 맞추고, 그림 속 색은 쓰지 않습니다
+  function backdrop(d,x0,y0,w,h){
+    const px = [], bn = Math.max(4,Math.min(w,h)*.045|0), hist = new Map(), at = (u,v) => ((y0+v)*M+x0+u)*4; for (let v=0;v<h;v++) for (let u=0;u<w;u++) if (u<bn||v<bn||u>=w-bn||v>=h-bn){ const i = at(u,v); px.push([u,v,i]); const k = (d[i]>>5)*64+(d[i+1]>>5)*8+(d[i+2]>>5); hist.set(k,(hist.get(k)||0)+1); }
+    // 비슷한 색 칸을 묶어 가장 넓은 색을 고릅니다
+    let bk = 0, bv = -1; for (const k of hist.keys()){ const r = k>>6, g = k>>3&7, b = k&7; let s0 = 0; for (const [q,n] of hist) if (Math.abs((q>>6)-r)<2&&Math.abs((q>>3&7)-g)<2&&Math.abs((q&7)-b)<2) s0 += n; if (s0>bv){ bv = s0; bk = k; } }
+    const c0 = [(bk>>6)*32+16,(bk>>3&7)*32+16,(bk&7)*32+16]; let use = px.filter(p => Math.hypot(d[p[2]]-c0[0],d[p[2]+1]-c0[1],d[p[2]+2]-c0[2])<78); if (use.length<px.length*.5) return null;
+    const f = (u,v) => { const a = u/w*2-1, b = v/h*2-1; return [1,a,b,a*a,a*b,b*b]; }; let K;
+    const fit = l => { const A = Array.from({length:6},() => new Float64Array(9)); const st = Math.max(1,l.length/5000|0); let n = 0; for (let j=0;j<l.length;j+=st){ const [u,v,i] = l[j], q = f(u,v); n++; for (let r=0;r<6;r++){ for (let c=0;c<6;c++) A[r][c] += q[r]*q[c]; for (let c=0;c<3;c++) A[r][6+c] += q[r]*d[i+c]; } } for (let r=1;r<6;r++) A[r][r] += n*.004;
+      for (let r=0;r<6;r++){ let p = r; for (let q=r+1;q<6;q++) if (Math.abs(A[q][r])>Math.abs(A[p][r])) p = q; [A[r],A[p]] = [A[p],A[r]]; for (let q=0;q<6;q++) if (q!==r){ const m = A[q][r]/A[r][r]; for (let c=r;c<9;c++) A[q][c] -= m*A[r][c]; } } K = [0,1,2].map(c => A.map((r,i) => r[6+c]/r[i])); };
+    const bg = (u,v,c) => { const q = f(u,v), k = K[c]; return k[0]+k[1]*q[1]+k[2]*q[2]+k[3]*q[3]+k[4]*q[4]+k[5]*q[5]; };
+    fit(use); for (let r=0;r<3;r++){ const l = []; for (let v=0;v<h;v+=2) for (let u=0;u<w;u+=2){ const i = at(u,v); if (Math.hypot(d[i]-bg(u,v,0),d[i+1]-bg(u,v,1),d[i+2]-bg(u,v,2))<(r?24:34)) l.push([u,v,i]); } if (l.length>400) fit(l); }
+    const near = px.filter(([u,v,i]) => Math.hypot(d[i]-bg(u,v,0),d[i+1]-bg(u,v,1),d[i+2]-bg(u,v,2))<46).length; return near<px.length*.62?null:bg;
+  }
+  const BUSY = '배경이 복잡해서 그림을 찾지 못했어요. 아래 「손으로 둘러 오리기」를 눌러 그림 둘레를 따라 그려 주세요.';
   function cutout(src,isPhoto,str){
-    const M = 384, c = document.createElement('canvas'); c.width = c.height = M; const x = c.getContext('2d',{willReadFrequently:true}); x.fillStyle = '#fff'; x.fillRect(0,0,M,M); x.drawImage(src,0,0,M,M);
-    const im = x.getImageData(0,0,M,M), d = im.data;
-    if (isPhoto){  // 종이 밝기를 칸마다 재어 그늘을 고르게 폅니다
-      const B = 16, K = M/B, g = new Float32Array(B*B); for (let by=0;by<B;by++) for (let bx=0;bx<B;bx++){ const v = []; for (let y=0;y<K;y+=2) for (let q=0;q<K;q+=2) v.push(lum(d,((by*K+y)*M+bx*K+q)*4)); v.sort((a,b) => a-b); g[by*B+bx] = v[v.length*.88|0]; }
-      const all = [...g].sort((a,b) => b-a), top = all[B*B*.25|0]; for (let k=0;k<g.length;k++) if (g[k]<top*.6) g[k] = -1;
-      for (let r=0;r<14;r++){ const o = g.slice(); for (let k=0;k<g.length;k++) if (o[k]<0){ let s=0,n=0; const a=k%B,b=k/B|0; for (const [i,j] of [[1,0],[-1,0],[0,1],[0,-1]]){ const u=a+i,w=b+j; if (u>=0&&w>=0&&u<B&&w<B&&o[w*B+u]>0){ s+=o[w*B+u]; n++; } } if (n) g[k]=s/n; } }
-      const at = (a,b) => { const v = g[Math.min(B-1,Math.max(0,b))*B+Math.min(B-1,Math.max(0,a))]; return v>0?v:top; };
-      for (let y=0;y<M;y++) for (let q=0;q<M;q++){ const u = q/K-.5, w = y/K-.5, a = Math.floor(u), b = Math.floor(w), fu = u-a, fw = w-b, p = (at(a,b)*(1-fu)+at(a+1,b)*fu)*(1-fw)+(at(a,b+1)*(1-fu)+at(a+1,b+1)*fu)*fw, i = (y*M+q)*4, k = 250/p; d[i] = Math.min(255,d[i]*k); d[i+1] = Math.min(255,d[i+1]*k); d[i+2] = Math.min(255,d[i+2]*k); }
+    const c = mkc(M,M), x = c.getContext('2d',{willReadFrequently:true}); x.fillStyle = '#fff'; x.fillRect(0,0,M,M); const z = M/N, m = new Uint8Array(N*N), fg = new Uint8Array(M*M); let d, im;
+    if (!isPhoto){ x.drawImage(src,0,0,M,M); im = x.getImageData(0,0,M,M); d = im.data; for (let i=0;i<M*M;i++){ const p = i*4; fg[i] = lum(d,p)<236||Math.max(d[p],d[p+1],d[p+2])-Math.min(d[p],d[p+1],d[p+2])>22?1:0; } }
+    else {
+      const o = src.clear?src.raw:src.flat, k = (M-24)/Math.max(o.width,o.height), w = Math.round(o.width*k), h = Math.round(o.height*k), x0 = (M-w)>>1, y0 = (M-h)>>1;
+      if (src.clear){ x.clearRect(0,0,M,M); x.drawImage(o,x0,y0,w,h); const a = x.getImageData(0,0,M,M).data; for (let i=0;i<M*M;i++) fg[i] = a[i*4+3]>60?1:0; x.globalCompositeOperation = 'destination-over'; x.fillRect(0,0,M,M); x.globalCompositeOperation = 'source-over'; im = x.getImageData(0,0,M,M); d = im.data; }
+      else {
+        x.imageSmoothingQuality = 'high'; x.drawImage(o,x0,y0,w,h); im = x.getImageData(0,0,M,M); d = im.data; const bg = backdrop(d,x0,y0,w,h); if (!bg) return { err:BUSY };
+        const mid = [0,1,2].map(q => bg(w/2,h/2,q)), mL = mid[0]*.3+mid[1]*.59+mid[2]*.11, paper = Math.max(...mid)-Math.min(...mid)<44&&mL>105, thr = 66-46*str, E = 3;
+        for (let v=0;v<h;v++) for (let u=0;u<w;u++){ const i = ((y0+v)*M+x0+u)*4, b = [bg(u,v,0),bg(u,v,1),bg(u,v,2)], bl = Math.max(30,b[0]*.3+b[1]*.59+b[2]*.11), g = lum(d,i)/bl, sh = Math.hypot(d[i]-b[0]*g,d[i+1]-b[1]*g,d[i+2]-b[2]*g), dl = Math.abs(1-g)*bl; fg[(y0+v)*M+x0+u] = u>=E&&v>=E&&u<w-E&&v<h-E&&Math.hypot(dl*(g<1?.85:1),sh*1.35)>thr?1:0;
+          for (let q=0;q<3;q++) d[i+q] = Math.min(255,d[i+q]*Math.min(2.2,paper?250/Math.max(40,b[q]):Math.max(.6,mL/bl))); }
+        // 바깥과 이어진 배경은 흰색으로 바꿉니다(색 테두리가 남지 않게)
+        const o2 = new Uint8Array(M*M), q = [0]; o2[0] = 1; while (q.length){ const p = q.pop(), u = p%M; for (const v of [u?p-1:-1,u<M-1?p+1:-1,p-M,p+M]) if (v>=0&&v<M*M&&!fg[v]&&!o2[v]){ o2[v] = 1; q.push(v); } }
+        for (let r=0;r<(paper?0:2);r++){ const add = []; for (let p=M;p<M*M-M;p++) if (!o2[p]&&(o2[p-1]||o2[p+1]||o2[p-M]||o2[p+M])&&lum(d,p*4)>70) add.push(p); add.forEach(p => { o2[p] = 1; }); }
+        for (let p=0;p<M*M;p++) if (o2[p]){ d[p*4] = 255; d[p*4+1] = 254; d[p*4+2] = 250; }
+      }
       x.putImageData(im,0,0);
     }
-    const thr = isPhoto?170+70*str:236, sat = isPhoto?78-44*str:22, m = new Uint8Array(N*N), z = M/N;
-    for (let y=0;y<N;y++) for (let q=0;q<N;q++){ let f = 0; for (let j=0;j<z;j++) for (let i=0;i<z;i++){ const p = ((y*z+j)*M+q*z+i)*4; if (lum(d,p)<thr||Math.max(d[p],d[p+1],d[p+2])-Math.min(d[p],d[p+1],d[p+2])>sat) f++; } m[y*N+q] = f>=2?1:0; }
-    let rim = 0; for (let i=0;i<N;i++) rim += m[i]+m[(N-1)*N+i]+m[i*N]+m[i*N+N-1]; if (isPhoto&&rim>N*4*.3) return { err:'종이 밖이 함께 찍혔어요. 종이가 화면에 꽉 차게 다시 찍어 주세요.' };
+    for (let y=0;y<N;y++) for (let q=0;q<N;q++){ let f = 0; for (let j=0;j<z;j++) for (let i=0;i<z;i++) f += fg[(y*z+j)*M+q*z+i]; m[y*N+q] = f>=2?1:0; }
     for (let i=0;i<N;i++) for (const p of [i,(N-1)*N+i,i*N,i*N+N-1,N+i,(N-2)*N+i,i*N+1,i*N+N-2]) m[p] = 0;
     const comps = a => { const id = new Int32Array(N*N), sz = [0]; for (let s=0;s<N*N;s++) if (a[s]&&!id[s]){ const k = sz.length, q = [s]; id[s] = k; let n = 0; while (q.length){ const p = q.pop(); n++; const u = p%N; for (const w of [u?p-1:-1,u<N-1?p+1:-1,p-N,p+N]) if (w>=0&&w<N*N&&a[w]&&!id[w]){ id[w] = k; q.push(w); } } sz.push(n); } return { id, sz }; };
     let { id, sz } = comps(m); for (let i=0;i<N*N;i++) if (m[i]&&sz[id[i]]<7) m[i] = 0;
     const grow = (a,r,v) => { const o = a.slice(); for (let y=0;y<N;y++) for (let q=0;q<N;q++) if (a[y*N+q]===v) for (let j=-r;j<=r;j++) for (let i=-r;i<=r;i++) if (i*i+j*j<=r*r&&y+j>0&&y+j<N-1&&q+i>0&&q+i<N-1) o[(y+j)*N+q+i] = v; return o; };
     let k = grow(m,7,1); const out = new Uint8Array(N*N), q = [0]; out[0] = 1; while (q.length){ const p = q.pop(), u = p%N; for (const w of [u?p-1:-1,u<N-1?p+1:-1,p-N,p+N]) if (w>=0&&w<N*N&&!k[w]&&!out[w]){ out[w] = 1; q.push(w); } } k = out.map(v => v?0:1); k = grow(k,4,0);
-    const cc = comps(k); let big = 0, bi = 0; cc.sz.forEach((n,i) => { if (i&&n>big){ big = n; bi = i; } }); if (big<N*N*.015) return { err:'그림을 찾지 못했어요. 선을 조금 더 굵고 진하게 그려 주세요.' };
+    const cc = comps(k); let big = 0, bi = 0; cc.sz.forEach((n,i) => { if (i&&n>big){ big = n; bi = i; } }); if (big<N*N*.015) return { err:isPhoto?'그림을 찾지 못했어요. 선을 굵고 진하게 그리거나 「손으로 둘러 오리기」를 눌러 주세요.':'그림을 찾지 못했어요. 선을 조금 더 굵고 진하게 그려 주세요.' };
     const inn = (a,b) => a>=0&&b>=0&&a<N&&b<N&&cc.id[b*N+a]===bi, next = new Map(); const e = (a,b,c2,d2) => { const key = a+','+b; next.has(key)?next.get(key).push([c2,d2]):next.set(key,[[c2,d2]]); };
     for (let y=0;y<N;y++) for (let a=0;a<N;a++) if (inn(a,y)){ if (!inn(a,y-1)) e(a,y,a+1,y); if (!inn(a+1,y)) e(a+1,y,a+1,y+1); if (!inn(a,y+1)) e(a+1,y+1,a,y+1); if (!inn(a-1,y)) e(a,y+1,a,y); }
     let best = []; while (next.size){ const s = next.keys().next().value, loop = []; let p = s; while (next.has(p)){ const l = next.get(p), n = l.pop(); if (!l.length) next.delete(p); loop.push(p.split(',').map(Number)); p = n.join(); } if (loop.length>best.length) best = loop; }
@@ -663,29 +704,43 @@ const Maker = (() => {
     const im2 = x.getImageData(0,0,M,M), t = im2.data; for (let y=0;y<M;y++) for (let a=0;a<M;a++) if (!inn(a/z|0,y/z|0)){ const i = (y*M+a)*4; t[i] = 255; t[i+1] = 250; t[i+2] = 240; } x.putImageData(im2,0,0);
     return { img:c.toDataURL('image/jpeg',.86), pts, canvas:c };
   }
-  function preview(){ // 사진 오리기 결과를 미리 보여 줍니다
-    if (!photo) return; if (plain){ cx.drawImage(photo,0,0,S,S); return say('이대로 괜찮으면 약속에 붙여 주세요.'); } const r = cutout(photo,true,strength); cx.fillStyle = '#ffd9ae'; cx.fillRect(0,0,S,S); if (r.err){ cx.drawImage(photo,0,0,S,S); say(r.err); return r; }
+  // 3) 손으로 둘러 오리기: 어떤 배경이든 그린 선을 따라 오립니다
+  let loop = null, hand = false; const FIT = () => { const o = photo.raw, k = (S-30)/Math.max(o.width,o.height); return [(S-o.width*k)/2,(S-o.height*k)/2,o.width*k,o.height*k]; };
+  function byHand(){
+    let L = 0; const D = loop.map((p,i) => { const q = loop[(i+1)%loop.length]; return Math.hypot(q[0]-p[0],q[1]-p[1]); }); D.forEach(v => L += v); const n = Math.min(120,Math.max(24,L/9|0)), P = []; let i = 0, acc = 0; for (let k=0;k<n;k++){ const t = L*k/n; while (acc+D[i]<t) acc += D[i++]; const p = loop[i], q = loop[(i+1)%loop.length], f = D[i]?(t-acc)/D[i]:0; P.push([p[0]+(q[0]-p[0])*f,p[1]+(q[1]-p[1])*f]); }
+    let Q = P; for (let r=0;r<2;r++) Q = Q.map((p,j) => { const a = Q[(j+n-1)%n], b = Q[(j+1)%n]; return [(a[0]+p[0]*2+b[0])/4,(a[1]+p[1]*2+b[1])/4]; }); const ar = Math.abs(Q.reduce((s0,p,j) => { const q = Q[(j+1)%n]; return s0+p[0]*q[1]-q[0]*p[1]; },0))/2; if (ar<S*S*.02) return { err:'조금 더 크게 둘러 주세요.' };
+    const c = mkc(M,M), x = c.getContext('2d'), k = M/S, f = FIT(); x.fillStyle = '#fffaf0'; x.fillRect(0,0,M,M); x.save(); x.scale(k,k); x.beginPath(); Q.forEach((p,j) => x[j?'lineTo':'moveTo'](...p)); x.closePath(); x.lineWidth = 6; x.lineJoin = 'round'; x.clip(); x.drawImage(photo.raw,...f); x.restore(); return { img:c.toDataURL('image/jpeg',.86), pts:Q.map(p => [+(Math.min(.998,Math.max(.002,p[0]/S))).toFixed(4),+(Math.min(.998,Math.max(.002,p[1]/S))).toFixed(4)]), canvas:c };
+  }
+  function handView(){ cx.fillStyle = '#ffd9ae'; cx.fillRect(0,0,S,S); cx.drawImage(photo.raw,...FIT()); }
+  function setHand(v){ if (!photo) return say('먼저 사진을 골라 주세요.'); hand = v; loop = null; if (v){ handView(); say('손가락으로 그림 둘레를 한 바퀴 따라 그려 주세요.'); } else preview(); }
+  function preview(){ // 오리기 결과를 미리 보여 줍니다
+    if (!photo) return; if (plain){ cx.drawImage(photo.sq,0,0,S,S); return say('이대로 괜찮으면 약속에 붙여 주세요.'); } if (hand&&!loop) return { err:'그림 둘레를 한 바퀴 따라 그려 주세요.' };
+    const r = hand?byHand():cutout(photo,true,strength); if (r.err){ handView(); if (hand) loop = null; say(r.err); return r; } cx.fillStyle = '#ffd9ae'; cx.fillRect(0,0,S,S);
     cx.save(); cx.beginPath(); r.pts.forEach((p,i) => cx[i?'lineTo':'moveTo'](p[0]*S,p[1]*S)); cx.closePath(); cx.strokeStyle = '#fff'; cx.lineWidth = 10; cx.lineJoin = 'round'; cx.stroke(); cx.clip(); cx.drawImage(r.canvas,0,0,S,S); cx.restore(); say('이대로 괜찮으면 골짜기로 보내 주세요.'); return r;
   }
-  function loadPhoto(file){ if (!file||!/^image\//.test(file.type)) return say('사진이나 그림 파일을 골라 주세요.'); const u = URL.createObjectURL(file), im = new Image(); im.onload = () => { const s = Math.max(im.width,im.height), c = document.createElement('canvas'); c.width = c.height = 768; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,768,768); const k = 768/s, cut = .02; const w = im.width*k, h = im.height*k; x.drawImage(im,im.width*cut,im.height*cut,im.width*(1-2*cut),im.height*(1-2*cut),(768-w)/2,(768-h)/2,w,h); photo = c; URL.revokeObjectURL(u); preview(); }; im.onerror = () => say('이 파일은 열 수 없어요. JPG나 PNG로 바꾸어 주세요.'); im.src = u; }
+  function loadPhoto(file,done){ if (!file||!/^image\//.test(file.type)) return say('사진이나 그림 파일을 골라 주세요.'); const u = URL.createObjectURL(file), im = new Image(); im.onload = () => {
+      const k = Math.min(1,768/Math.max(im.width,im.height)), w = Math.max(1,Math.round(im.width*k)), h = Math.max(1,Math.round(im.height*k)), raw = mkc(w,h), x = raw.getContext('2d',{willReadFrequently:true}); x.imageSmoothingQuality = 'high'; x.drawImage(im,0,0,w,h); URL.revokeObjectURL(u);
+      // 배경이 이미 투명한 그림은 그 모양을 그대로 씁니다
+      const a = x.getImageData(0,0,w,h).data; let t = 0; for (let i=3;i<a.length;i+=4) if (a[i]<40) t++; const clear = t>w*h*.03; if (!clear){ x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#fff'; x.fillRect(0,0,w,h); x.globalCompositeOperation = 'source-over'; }
+      const sq = mkc(768,768), y = sq.getContext('2d'), z = 768/Math.max(w,h); y.fillStyle = '#fff'; y.fillRect(0,0,768,768); y.drawImage(raw,(768-w*z)/2,(768-h*z)/2,w*z,h*z); photo = { raw, sq, clear, flat:clear?raw:flatten(raw) }; hand = false; loop = null; preview(); done?.(); }; im.onerror = () => say('이 파일은 열 수 없어요. JPG나 PNG로 바꾸어 주세요.'); im.src = u; }
   function result(){ if (mode==='photo') return photo?preview():{ err:'먼저 사진을 골라 주세요.' }; return cutout(cv,false,.5); }
   // 인쇄용 도안 (A4, 150dpi)
   function sheet(i){ const c = document.createElement('canvas'); c.width = 1240; c.height = 1754; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0,0,1240,1754); x.fillStyle = INK; x.textAlign = 'center'; x.font = '64px Jua, sans-serif'; x.fillText('나의 보석 친구',620,150); x.font = '34px Jua, sans-serif'; x.fillText('마음껏 색칠하고, 그림이 화면에 꽉 차게 사진을 찍어요.',620,215); x.save(); x.translate(60,300); x.scale(1120/S,1120/S); outline(x,i,5); x.restore(); return new Promise(r => c.toBlob(r,'image/png')); }
 
   function init(canvas,msg){
-    cv = canvas; cv.width = cv.height = S; cx = cv.getContext('2d',{willReadFrequently:true}); $msg = msg; let on = null;
+    cv = canvas; cv.width = cv.height = S; cx = cv.getContext('2d',{willReadFrequently:true}); $msg = msg; let on = null, lp = null;
     const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX-r.left)/r.width*S,(e.clientY-r.top)/r.height*S]; };
-    cv.addEventListener('pointerdown',e => { if (mode==='photo') return; const p = at(e); if (toolName==='fill') return bucket(Math.min(S-1,Math.max(0,p[0]|0)),Math.min(S-1,Math.max(0,p[1]|0))); push(); on = p; try { cv.setPointerCapture(e.pointerId); } catch {} stroke(p,p); });
+    cv.addEventListener('pointerdown',e => { if (mode==='photo'){ if (!hand||!photo||plain) return; const p = at(e); loop = null; handView(); on = p; lp = [p]; try { cv.setPointerCapture(e.pointerId); } catch {} return; } const p = at(e); if (toolName==='fill') return bucket(Math.min(S-1,Math.max(0,p[0]|0)),Math.min(S-1,Math.max(0,p[1]|0))); push(); on = p; try { cv.setPointerCapture(e.pointerId); } catch {} stroke(p,p); });
     const stroke = (a,b) => { cx.strokeStyle = toolName==='erase'?'#fff':col; cx.lineWidth = toolName==='erase'?size*1.8:size; cx.lineCap = 'round'; cx.beginPath(); cx.moveTo(...a); cx.lineTo(b[0]+.01,b[1]); cx.stroke(); };
-    cv.addEventListener('pointermove',e => { if (!on) return; const p = at(e); stroke(on,p); on = p; }); for (const t of ['pointerup','pointercancel']) cv.addEventListener(t,() => on = null);
+    cv.addEventListener('pointermove',e => { if (!on) return; const p = at(e); if (lp){ if (Math.hypot(p[0]-on[0],p[1]-on[1])<3) return; lp.push(p); cx.lineCap = 'round'; for (const [q,w] of [['#ffffff',9],['#e4572e',5]]){ cx.strokeStyle = q; cx.lineWidth = w; cx.beginPath(); cx.moveTo(...on); cx.lineTo(...p); cx.stroke(); } on = p; return; } stroke(on,p); on = p; }); for (const t of ['pointerup','pointercancel']) cv.addEventListener(t,() => { on = null; if (lp){ const l = lp; lp = null; if (l.length>8){ loop = l; preview(); } else { handView(); say('그림 둘레를 한 바퀴 따라 그려 주세요.'); } } });
     blank();
   }
   function thumb(i){ const c = document.createElement('canvas'); c.width = c.height = 96; const x = c.getContext('2d'); x.scale(.2,.2); outline(x,i,11); return c; }
   // 약속 그림: 오리지 않고 네모 그대로 씁니다
-  function picture(){ if (mode==='photo'&&!photo) return null; const c = document.createElement('canvas'); c.width = c.height = 320; const x = c.getContext('2d'); x.drawImage(mode==='photo'?photo:cv,0,0,320,320); return c.toDataURL('image/jpeg',.82); }
+  function picture(){ if (mode==='photo'&&!photo) return null; const c = document.createElement('canvas'); c.width = c.height = 320; const x = c.getContext('2d'); x.drawImage(mode==='photo'?photo.sq:cv,0,0,320,320); return c.toDataURL('image/jpeg',.82); }
   return { init, picture, set plain(v){ plain = v; }, TPL, PAL, thumb, sheet, loadPhoto, result, back, cutout,
-    clear(){ push(); blank(); }, setMode(m){ mode = m; undo = []; say(plain?(m==='photo'?'그림이나 교실 사진을 골라 주세요. 얼굴이 나오지 않는 사진을 권해요.':'이 약속을 그림으로 그려 봐요.'):m==='photo'?'종이가 화면에 꽉 차게 찍은 사진을 골라 주세요.':m==='tpl'?'색을 고르고 도안을 눌러 색칠해요.':'그리고 싶은 친구를 그려요.'); if (m==='photo'){ photo = null; cx.fillStyle = '#ffd9ae'; cx.fillRect(0,0,S,S); } else { toolName = m==='tpl'?'fill':'pen'; col = m==='tpl'?col:PAL[0]; blank(); } },
-    setTpl(i){ tpl = i; undo = []; blank(); }, set color(c){ col = c; if (toolName==='erase') toolName = 'pen'; }, get color(){ return col; }, set tool(t){ toolName = t; }, get tool(){ return toolName; }, set size(v){ size = v; }, get size(){ return size; }, set strength(v){ strength = v; preview(); }, get mode(){ return mode; }, get tplIndex(){ return tpl; } };
+    clear(){ push(); blank(); }, setMode(m){ mode = m; undo = []; hand = false; loop = null; say(plain?(m==='photo'?'그림이나 교실 사진을 골라 주세요. 얼굴이 나오지 않는 사진을 권해요.':'이 약속을 그림으로 그려 봐요.'):m==='photo'?'그림 사진을 골라 주세요. 배경은 저절로 지워져요.':m==='tpl'?'색을 고르고 도안을 눌러 색칠해요.':'그리고 싶은 친구를 그려요.'); if (m==='photo'){ photo = null; cx.fillStyle = '#ffd9ae'; cx.fillRect(0,0,S,S); } else { toolName = m==='tpl'?'fill':'pen'; col = m==='tpl'?col:PAL[0]; blank(); } },
+    setTpl(i){ tpl = i; undo = []; blank(); }, set color(c){ col = c; if (toolName==='erase') toolName = 'pen'; }, get color(){ return col; }, set tool(t){ toolName = t; }, get tool(){ return toolName; }, set size(v){ size = v; }, get size(){ return size; }, set strength(v){ strength = v; preview(); }, get mode(){ return mode; }, setHand, get hand(){ return hand; }, get ready(){ return !!photo; }, get tplIndex(){ return tpl; } };
 })();
 
 </script>
@@ -1022,9 +1077,9 @@ const DECOS = (() => { const { add, grp } = World.kit, W = '#a8693f', C = '#fff6
   let saver = null; window.claude?.use?.('downloads').then(d => { saver = d; mk(); }).catch(() => {});
   const hosted = /claude/.test(location.hostname)||!!window.claude;
   async function give(name,data){ try { if (saver){ await saver.save({ filename:name, data }); return true; } if (hosted) return false; const a = document.createElement('a'); a.href = URL.createObjectURL(data); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href),4000); return true; } catch { return false; } }
-  function mk(){ const m = Maker.mode, pc = !!picFor; $('mkid').style.display = pc?'none':'grid'; $('md').querySelector('[data-m=tpl]').hidden = pc; $('md').querySelector('[data-m=photo]').textContent = pc?'그림·사진 고르기':'종이 그림 넣기'; $('send').textContent = pc?'약속에 붙이기':'골짜기로 보내기'; $('ph').querySelector('label[for]').hidden = $('st').hidden = pc; if (!pc) $('mkh').textContent = '친구 만들기'; press($('md'),'button',b => b.dataset.m===m); $('tp').hidden = m!=='tpl'; $('draw').hidden = m==='photo'; $('draw').style.display = m==='photo'?'none':'grid'; $('ph').style.display = m==='photo'?'grid':'none'; $('dl').hidden = m!=='tpl'||(hosted&&!saver); press($('tp'),'button',b => +b.dataset.i===Maker.tplIndex); press($('pal'),'button',b => b.dataset.c===Maker.color); press($('tl'),'[data-t]',b => b.dataset.t===Maker.tool); press($('gk'),'button',b => b.dataset.g===mg); }
+  function mk(){ const m = Maker.mode, pc = !!picFor; $('mkid').style.display = pc?'none':'grid'; $('md').querySelector('[data-m=tpl]').hidden = pc; $('md').querySelector('[data-m=photo]').textContent = pc?'그림·사진 고르기':'그림 사진 넣기'; $('send').textContent = pc?'약속에 붙이기':'골짜기로 보내기'; $('ph').querySelector('label[for]').hidden = $('st').hidden = pc||Maker.hand; $('ls').hidden = pc||!Maker.ready; $('ls').textContent = Maker.hand?'저절로 오리기로 돌아가기':'손으로 둘러 오리기'; if (!pc) $('mkh').textContent = '친구 만들기'; press($('md'),'button',b => b.dataset.m===m); $('tp').hidden = m!=='tpl'; $('draw').hidden = m==='photo'; $('draw').style.display = m==='photo'?'none':'grid'; $('ph').style.display = m==='photo'?'grid':'none'; $('dl').hidden = m!=='tpl'||(hosted&&!saver); press($('tp'),'button',b => +b.dataset.i===Maker.tplIndex); press($('pal'),'button',b => b.dataset.c===Maker.color); press($('tl'),'[data-t]',b => b.dataset.t===Maker.tool); press($('gk'),'button',b => b.dataset.g===mg); }
   $('md').onclick = e => { const m = e.target.dataset.m; if (m){ Maker.setMode(m); mk(); } }; $('pal').onclick = e => { if (e.target.dataset.c){ Maker.color = e.target.dataset.c; mk(); } }; $('tl').onclick = e => { if (e.target.dataset.t){ Maker.tool = e.target.dataset.t; mk(); } };
-  $('gk').onclick = e => { const b = e.target.closest('[data-g]'); if (b){ mg = b.dataset.g; mk(); } }; $('un').onclick = Maker.back; $('cl').onclick = Maker.clear; $('pf').onchange = e => { Maker.loadPhoto(e.target.files[0]); e.target.value = ''; }; $('st').oninput = e => Maker.strength = +e.target.value;
+  $('gk').onclick = e => { const b = e.target.closest('[data-g]'); if (b){ mg = b.dataset.g; mk(); } }; $('un').onclick = Maker.back; $('cl').onclick = Maker.clear; $('pf').onchange = e => { Maker.loadPhoto(e.target.files[0],mk); e.target.value = ''; }; $('ls').onclick = () => { Maker.setHand(!Maker.hand); mk(); }; $('st').oninput = e => Maker.strength = +e.target.value;
   const own = () => { $('onm').hidden = !!$('ow').value; $('cnm').value = kid($('ow').value)?.cn||''; }; $('ow').onchange = own;
   $('make').onclick = () => { wake(); picFor = null; Maker.plain = false; open('maker'); $('ow').innerHTML = '<option value="">새 친구</option>'+[...S.kids].sort((a,b) => !!a.img-!!b.img).map(k => `<option value="${esc(k.id)}">${esc(k.nick)}${k.img?' (그림 바꾸기)':''}</option>`).join(''); $('ow').value = S.kids.find(k => !k.img)?.id||''; $('onm').value = ''; own(); mg = ''; Maker.setMode('tpl'); mk(); }; $('dl').onclick = async () => { const t = Maker.TPL[Maker.tplIndex].name; if (!await give(`보석친구 도안 ${t}.png`,await Maker.sheet(Maker.tplIndex))) $('mmsg').textContent = '파일을 받지 못했어요. 다시 눌러 주세요.'; };
   $('send').onclick = () => { if (picFor){ const u = Maker.picture(); if (!u){ $('mmsg').textContent = '먼저 사진을 골라 주세요.'; return; } S.pics[picFor.k+'|'+picFor.t] = u; save(); shut(); return picDone(); } let d = kid($('ow').value); if (!d&&S.kids.length>=MAX){ $('mmsg').textContent = `친구가 ${MAX}명이에요. 선생님 화면에서 자리를 비워 주세요.`; return; } const r = Maker.result(); if (r.err){ $('mmsg').textContent = r.err; return; } d ??= newKid($('onm').value.trim()); Object.assign(d,{ cn:$('cnm').value.trim().slice(0,10), g:mg, img:r.img, pts:r.pts }); save(); const old = W.chars.find(c => c.id===d.id); if (old) W.removeChar(old); shut(); addKid(d,true); };
